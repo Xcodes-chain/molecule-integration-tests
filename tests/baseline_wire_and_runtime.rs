@@ -386,3 +386,113 @@ int main(void) {{
     let stdout = compile_and_run_c(tmp.path(), &c_src, &[tmp.path()]);
     assert_eq!(stdout.trim(), "C_RUST_INTEROP_OK");
 }
+
+// TEST-MAP: MOL-WIRE-07
+#[test]
+fn mol_wire_07_c_molecule_integer_inc_helpers() {
+    let tmp = tempdir().expect("tempdir");
+
+    let c_src = r#"
+#include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#define MOLECULEC_VERSION 7000
+#define MOLECULE_API_VERSION_MIN 5000
+#include "molecule_integer.inc"
+
+int main(void) {
+    // 1. 1/2/4/8-byte LE & BE read/write against hardcoded canonical wire bytes.
+    uint8_t b1[1] = {0xab};
+    mol_seg_t s1 = {b1, 1};
+    uint64_t v = 0;
+    if (mol_integer_read_u64(&s1, 1, true, &v) != MOL_OK || v != 0xabULL) return 1;
+    if (mol_integer_read_u64(&s1, 1, false, &v) != MOL_OK || v != 0xabULL) return 2;
+
+    uint8_t b2_le[2] = {0x02, 0x01};
+    uint8_t b2_be[2] = {0x01, 0x02};
+    mol_seg_t s2_le = {b2_le, 2}, s2_be = {b2_be, 2};
+    if (mol_integer_read_u64(&s2_le, 2, true, &v) != MOL_OK || v != 0x0102ULL) return 3;
+    if (mol_integer_read_u64(&s2_be, 2, false, &v) != MOL_OK || v != 0x0102ULL) return 4;
+
+    uint8_t b4_be[4] = {0x00, 0x00, 0x01, 0x00};
+    mol_seg_t s4_be = {b4_be, 4};
+    if (mol_integer_read_u64(&s4_be, 4, false, &v) != MOL_OK || v != 256ULL) return 5;
+
+    uint8_t cap_le[8] = {0x00, 0x9d, 0x96, 0x6b, 0x01, 0x00, 0x00, 0x00};
+    mol_seg_t s8_le = {cap_le, 8};
+    if (mol_integer_read_u64(&s8_le, 8, true, &v) != MOL_OK || v != 6100000000ULL) return 6;
+
+    uint8_t out8[8] = {0};
+    mol_seg_t s_out8 = {out8, 8};
+    if (mol_integer_write_u64(6100000000ULL, 8, true, &s_out8) != MOL_OK) return 7;
+    if (memcmp(out8, cap_le, 8) != 0) return 8;
+
+    // 2. 16-byte limb read/write (LE & BE) plus overlapping source/destination buffer.
+    uint8_t w16_le[16] = {
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+        0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10
+    };
+    mol_seg_t s16_le = {w16_le, 16};
+    uint64_t limbs[2] = {0, 0};
+    if (mol_integer_read_limbs(&s16_le, 2, true, limbs) != MOL_OK) return 9;
+    if (limbs[0] != 0x0807060504030201ULL || limbs[1] != 0x100f0e0d0c0b0a09ULL) return 10;
+
+    uint8_t w16_be[16] = {0};
+    mol_seg_t s16_be = {w16_be, 16};
+    if (mol_integer_write_limbs(limbs, 2, false, &s16_be) != MOL_OK) return 11;
+    uint8_t expected_be[16] = {
+        0x10, 0x0f, 0x0e, 0x0d, 0x0c, 0x0b, 0x0a, 0x09,
+        0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01
+    };
+    if (memcmp(w16_be, expected_be, 16) != 0) return 12;
+
+    uint64_t overlap[2] = {0x0123456789abcdefULL, 0xfedcba9876543210ULL};
+    mol_seg_t overlap_seg = {(uint8_t *)overlap, 16};
+    if (mol_integer_write_limbs(overlap, 2, false, &overlap_seg) != MOL_OK) return 13;
+    if (mol_integer_read_limbs(&overlap_seg, 2, false, overlap) != MOL_OK) return 14;
+    if (overlap[0] != 0x0123456789abcdefULL || overlap[1] != 0xfedcba9876543210ULL) return 15;
+
+    // 3. Unsigned and two's-complement signed 128-bit comparison.
+    mol_uint128_t u_zero = {{0ULL, 0ULL}};
+    mol_uint128_t u_one  = {{1ULL, 0ULL}};
+    mol_uint128_t u_hi   = {{0ULL, 1ULL}};
+    mol_uint128_t u_max  = {{UINT64_MAX, UINT64_MAX}};
+    if (mol_uint128_compare(u_zero, u_zero) != 0) return 16;
+    if (mol_uint128_compare(u_zero, u_one) >= 0) return 17;
+    if (mol_uint128_compare(u_one, u_hi) >= 0) return 18;
+    if (mol_uint128_compare(u_max, u_hi) <= 0) return 19;
+
+    mol_int128_t i_min  = {{0ULL, (uint64_t)1 << 63}};
+    mol_int128_t i_m2   = {{UINT64_MAX - 1ULL, UINT64_MAX}};
+    mol_int128_t i_m1   = {{UINT64_MAX, UINT64_MAX}};
+    mol_int128_t i_zero = {{0ULL, 0ULL}};
+    mol_int128_t i_pos1 = {{1ULL, 0ULL}};
+    mol_int128_t i_max  = {{UINT64_MAX, ((uint64_t)1 << 63) - 1ULL}};
+    if (mol_int128_compare(i_min, i_m2) >= 0) return 20;
+    if (mol_int128_compare(i_m2, i_m1) >= 0) return 21;
+    if (mol_int128_compare(i_m1, i_zero) >= 0) return 22;
+    if (mol_int128_compare(i_zero, i_pos1) >= 0) return 23;
+    if (mol_int128_compare(i_pos1, i_max) >= 0) return 24;
+    if (mol_int128_compare(i_m1, i_m1) != 0) return 25;
+
+    // 4. Error handling: size mismatch -> MOL_ERR_TOTAL_SIZE; bad width/count/overflow -> MOL_ERR_DATA.
+    if (mol_integer_read_u64(&s4_be, 8, true, &v) != MOL_ERR_TOTAL_SIZE) return 26;
+    if (mol_integer_write_u64(1ULL, 4, true, &s_out8) != MOL_ERR_TOTAL_SIZE) return 27;
+    if (mol_integer_read_limbs(&s8_le, 2, true, limbs) != MOL_ERR_TOTAL_SIZE) return 28;
+    if (mol_integer_write_limbs(limbs, 2, true, &s_out8) != MOL_ERR_TOTAL_SIZE) return 29;
+    if (mol_integer_read_u64(&s1, 0, true, &v) != MOL_ERR_DATA) return 30;
+    if (mol_integer_read_u64(&s8_le, 9, true, &v) != MOL_ERR_DATA) return 31;
+    if (mol_integer_write_u64(0x100ULL, 1, true, &s1) != MOL_ERR_DATA) return 32;
+    if (mol_integer_write_u64(0x10000ULL, 2, true, &s2_le) != MOL_ERR_DATA) return 33;
+    if (mol_integer_read_limbs(&s16_le, 0, true, limbs) != MOL_ERR_DATA) return 34;
+    if (mol_integer_read_limbs(&s16_le, 3, true, limbs) != MOL_ERR_DATA) return 35;
+
+    printf("C_INTEGER_INC_OK\n");
+    return 0;
+}
+"#;
+
+    let stdout = compile_and_run_c(tmp.path(), c_src, &[]);
+    assert_eq!(stdout.trim(), "C_INTEGER_INC_OK");
+}
