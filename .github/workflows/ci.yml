@@ -22,10 +22,18 @@ jobs:
           fetch-depth: 0
           path: molecule
 
-      - name: Fetch Molecule open PR refs (#121, #122)
+      - name: Fetch Molecule open PR refs (#121, #122, #123)
         working-directory: molecule
         run: |
-          git fetch origin pull/121/head:pr-121 pull/122/head:pr-122
+          git fetch origin pull/121/head:pr-121 pull/122/head:pr-122 pull/123/head:pr-123
+
+      - name: Design & TEST-MAP Compliance Gates (ai-test-agent)
+        working-directory: molecule-integration-tests
+        run: |
+          for f in reviews/*/*.md; do
+            python3 scripts/check_test_design.py --review "$f"
+          done
+          python3 scripts/check_test_map.py --require-complete
 
       - name: Install Rust 1.95.0
         uses: dtolnay/rust-toolchain@1.95.0
@@ -51,3 +59,8 @@ jobs:
         if: hashFiles('molecule-integration-tests/tests/pr122_integer_ir_plugin.rs') != ''
         working-directory: molecule-integration-tests
         run: ./scripts/run-molecule-tests.sh pr122
+
+      - name: Run PR #123 red/green integration tests (if present)
+        if: hashFiles('molecule-integration-tests/tests/pr123_hex_formatting.rs') != ''
+        working-directory: molecule-integration-tests
+        run: ./scripts/run-molecule-tests.sh pr123

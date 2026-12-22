@@ -256,3 +256,54 @@ fn mol_pr121_07_intermediate_input_writes_to_output_dir_without_panicking() {
     let generated = fs::read_to_string(&out_file).expect("generated file from IR");
     assert!(generated.contains("FromIr"));
 }
+
+// TEST-MAP: MOL-PR121-08
+#[test]
+fn mol_pr121_08_rejects_readonly_output_file_without_modifying_or_leaking() {
+    let tmp = tempdir().expect("tempdir");
+    let schema = tmp.path().join("readonly.mol");
+    let out_dir = tmp.path().join("out");
+    fs::create_dir_all(&out_dir).unwrap();
+
+    write_file(&schema, "array ReadOnlyOrig [byte; 4];\n");
+    compile_schema_to_dir(&schema, &out_dir).expect("initial compile");
+    let out_file = out_dir.join("readonly.rs");
+    let orig_content = fs::read(&out_file).unwrap();
+
+    // Mark the existing output file read-only (0o444).
+    fs::set_permissions(&out_file, fs::Permissions::from_mode(0o444)).expect("chmod 0444");
+    assert_eq!(fs::metadata(&out_file).unwrap().mode() & 0o777, 0o444);
+
+    // Mutate schema and attempt to replace the read-only target.
+    write_file(&schema, "array ReadOnlyUpdated [byte; 8];\n");
+    let res = compile_schema_to_dir(&schema, &out_dir);
+
+    let after_content = fs::read(&out_file).unwrap();
+    let after_mode = fs::metadata(&out_file).unwrap().mode() & 0o777;
+    let entries: Vec<String> = fs::read_dir(&out_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+
+    // Restore write bit before assertions so tempdir cleanup always succeeds.
+    let _ = fs::set_permissions(&out_file, fs::Permissions::from_mode(0o644));
+
+    let err = res.expect_err("replacing a read-only 0o444 output file must fail");
+    assert!(
+        err.contains("E_OUTPUT"),
+        "expected E_OUTPUT error for read-only output file, got: {err}"
+    );
+    assert_eq!(
+        after_content, orig_content,
+        "read-only output file content must remain intact"
+    );
+    assert_eq!(
+        after_mode, 0o444,
+        "read-only output file mode must remain 0o444"
+    );
+    assert_eq!(
+        entries,
+        vec!["readonly.rs".to_string()],
+        "no temporary staging files may leak after read-only rejection"
+    );
+}
