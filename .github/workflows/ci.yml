@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  molecule-integration-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout molecule-integration-tests
+        uses: actions/checkout@v4
+        with:
+          path: molecule-integration-tests
+
+      - name: Checkout nervosnetwork/molecule
+        uses: actions/checkout@v4
+        with:
+          repository: nervosnetwork/molecule
+          ref: master
+          fetch-depth: 0
+          path: molecule
+
+      - name: Fetch Molecule open PR refs (#121, #122)
+        working-directory: molecule
+        run: |
+          git fetch origin pull/121/head:pr-121 pull/122/head:pr-122
+
+      - name: Install Rust 1.95.0
+        uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+
+      - name: Format & Clippy
+        working-directory: molecule-integration-tests
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets -- -D warnings
+
+      - name: Run baseline single-module integration tests
+        working-directory: molecule-integration-tests
+        run: ./scripts/run-molecule-tests.sh baseline
+
+      - name: Run PR #121 red/green integration tests (if present)
+        if: hashFiles('molecule-integration-tests/tests/pr121_atomic_output.rs') != ''
+        working-directory: molecule-integration-tests
+        run: ./scripts/run-molecule-tests.sh pr121
+
+      - name: Run PR #122 red/green integration tests (if present)
+        if: hashFiles('molecule-integration-tests/tests/pr122_integer_ir_plugin.rs') != ''
+        working-directory: molecule-integration-tests
+        run: ./scripts/run-molecule-tests.sh pr122

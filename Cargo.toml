@@ -1,0 +1,24 @@
+[package]
+name = "molecule-integration-tests"
+version = "0.1.0"
+# Note: `molecule-codegen` 0.9.2 currently emits `match self { Union::Variant(ref item) => ... }`
+# in generated Rust `Display` impls, which is rejected under Rust edition 2024 binding modes.
+edition = "2021"
+rust-version = "1.95.0"
+publish = false
+
+# Standalone single-module integration test harness for `nervosnetwork/molecule`.
+# Intentionally kept outside the `molecule` workspace so it exercises public APIs,
+# generated Rust/C/lazy-reader bindings, and real `moleculec` CLI binaries across
+# `master` and target PR checkouts (e.g. PR #121, PR #122).
+
+[dependencies]
+libc = "0.2"
+molecule = { path = "../molecule/bindings/rust" }
+molecule-codegen = { path = "../molecule/tools/codegen", features = ["compiler-plugin"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tempfile = "3"
+
+[build-dependencies]
+molecule-codegen = { path = "../molecule/tools/codegen" }

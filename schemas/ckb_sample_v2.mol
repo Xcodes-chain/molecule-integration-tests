@@ -1,0 +1,12 @@
+// Extended version of `ckb_sample.mol` with an extra trailing field on `Script`
+// used to test Molecule strict vs compatible table verification (`verify(false)` vs `verify(true)`).
+
+array Byte32 [byte; 32];
+vector Bytes <byte>;
+
+table ScriptV2 {
+    code_hash: Byte32,
+    hash_type: byte,
+    args: Bytes,
+    extra_tag: Bytes,
+}

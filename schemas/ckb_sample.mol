@@ -1,0 +1,46 @@
+// CKB-like Molecule schema covering all core constructs for single-module integration tests.
+
+array Uint32 [byte; 4];
+array Uint64 [byte; 8];
+array Byte32 [byte; 32];
+
+vector Bytes <byte>;
+vector BytesVec <Bytes>;
+vector Uint64Vec <Uint64>;
+
+option BytesOpt (Bytes);
+option Uint64Opt (Uint64);
+
+struct OutPoint {
+    tx_hash: Byte32,
+    index: Uint32,
+}
+
+table Script {
+    code_hash: Byte32,
+    hash_type: byte,
+    args: Bytes,
+}
+
+option ScriptOpt (Script);
+
+table CellOutput {
+    capacity: Uint64,
+    lock: Script,
+    type_: ScriptOpt,
+}
+
+union Payload {
+    Bytes,
+    OutPoint,
+    Script: 100,
+}
+
+table Envelope {
+    version: Uint32,
+    output: CellOutput,
+    payload: Payload,
+    note: BytesOpt,
+    amounts: Uint64Vec,
+    chunks: BytesVec,
+}
